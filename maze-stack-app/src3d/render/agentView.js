@@ -1,14 +1,16 @@
 /**
- * 探路者：「星陨」光球 —— 悬浮在栈顶格子上方，拖着光尾，落地处有扫描环。
- * 位置用指数平滑跟随，移动时有拖拽感而不是瞬移。
+ * 探路者：「星陨」光球 —— 悬浮在栈顶格子上方，拖着一条白色彗尾，落地处有扫描环。
+ * 位置用指数平滑跟随，移动时有拖拽感而不是瞬移；彗尾按时间采样历史位置，逐渐变细变淡。
  */
 
 import * as THREE from 'three/webgpu';
 import { abs, dot, float, normalize, normalView, positionView, pow, sin, time, vec3 } from 'three/tsl';
 import { makeGlowTexture } from './glow.js';
 
-// 悬浮高度：必须高于墙体（顶盖 1.11），否则会被前方的墙挡住
-const ORB_Y = 2.20;
+// 悬浮高度：略高于墙顶（WALL_H 1.02 + 顶盖 0.24），被前方的墙挡住一点才有纵深
+const ORB_Y = 1.74;
+const TRAIL_MAX = 26;
+const TRAIL_AGE = 0.85;
 
 export class AgentView {
   constructor(scene) {
@@ -19,10 +21,12 @@ export class AgentView {
     this.target = new THREE.Vector3();
     this.visible = false;
 
+    const glowTex = makeGlowTexture();
+
     // 核心球（高亮 → 触发辉光）
     const orbMat = new THREE.MeshBasicNodeMaterial();
-    orbMat.colorNode = vec3(1.00, 1.75, 2.45);
-    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.33, 24, 16), orbMat);
+    orbMat.colorNode = vec3(1.05, 1.85, 2.55);
+    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.30, 24, 16), orbMat);
     this.orb.position.y = ORB_Y;
     this.group.add(this.orb);
 
@@ -32,46 +36,66 @@ export class AgentView {
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
     const ndv = abs(dot(normalize(normalView), normalize(positionView.negate())));
-    haloMat.colorNode = vec3(0.45, 1.20, 1.85).mul(pow(ndv, 2.2).mul(1.6));
-    this.halo = new THREE.Mesh(new THREE.SphereGeometry(0.85, 20, 14), haloMat);
+    haloMat.colorNode = vec3(0.42, 1.20, 1.90).mul(pow(ndv, 2.2).mul(1.5));
+    this.halo = new THREE.Mesh(new THREE.SphereGeometry(0.74, 20, 14), haloMat);
     this.halo.position.y = ORB_Y;
     this.group.add(this.halo);
 
     // 垂光（从球到地面，锥形）
     const beamMat = new THREE.MeshBasicNodeMaterial({
-      transparent: true, opacity: 0.45, depthWrite: false,
+      transparent: true, opacity: 0.14, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
     const bndv = abs(dot(normalize(normalView), normalize(positionView.negate())));
-    beamMat.colorNode = vec3(0.35, 1.05, 1.65).mul(pow(bndv, 2.2).mul(1.4));
-    this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.22, ORB_Y, 16, 1, true), beamMat);
+    beamMat.colorNode = vec3(0.30, 1.00, 1.60).mul(pow(bndv, 2.2).mul(0.85));
+    this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.20, ORB_Y, 16, 1, true), beamMat);
     this.beam.position.y = ORB_Y / 2;
     this.group.add(this.beam);
 
-    // 地面扫描环
+    // 地面扫描环（两圈，一大一小）
     const ringMat = new THREE.MeshBasicNodeMaterial({
-      transparent: true, opacity: 0.70, depthWrite: false, blending: THREE.AdditiveBlending,
+      transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending,
     });
-    ringMat.colorNode = vec3(0.38, 1.10, 1.65);
-    this.ring = new THREE.Mesh(new THREE.TorusGeometry(0.40, 0.022, 8, 48), ringMat);
+    ringMat.colorNode = vec3(0.38, 1.15, 1.70);
+    this.ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.020, 8, 56), ringMat);
     this.ring.rotation.x = Math.PI / 2;
-    this.ring.position.y = 0.07;
+    this.ring.position.y = 0.06;
     this.group.add(this.ring);
 
-    // 随行点光：在 WebGL2 回退后端下场景点光超过 2 个会整体变黑，故默认关闭
+    this.ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.012, 6, 56), ringMat.clone());
+    this.ring2.rotation.x = Math.PI / 2;
+    this.ring2.position.y = 0.05;
+    this.group.add(this.ring2);
+
+    // 随行点光：WebGL2 回退后端下点光过多会整体变黑，故默认关闭
     this.light = new THREE.PointLight(0x66d9ff, 30, 7.0, 2);
     this.light.position.y = ORB_Y * 0.85;
     if (new URLSearchParams(location.search).has('agentlight')) this.group.add(this.light);
 
     // 柔光精灵：让光球在深色地面上"发光"
     const glowMat = new THREE.SpriteMaterial({
-      map: makeGlowTexture(), color: 0xa8e8ff, transparent: true, opacity: 1.0,
+      map: glowTex, color: 0xb6ecff, transparent: true, opacity: 1.0,
       blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
     });
     this.glow = new THREE.Sprite(glowMat);
-    this.glow.scale.set(3.8, 3.8, 1);
-    this.glow.position.y = ORB_Y + 0.15;
+    this.glow.scale.set(3.6, 3.6, 1);
+    this.glow.position.y = ORB_Y + 0.1;
     this.group.add(this.glow);
+
+    // ---- 彗尾：按时间采样历史位置，用一串精灵画出来 ----
+    this._trail = [];
+    this._trailSprites = [];
+    for (let i = 0; i < TRAIL_MAX; i++) {
+      const m = new THREE.SpriteMaterial({
+        map: glowTex, color: 0x9fe4ff, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      const sp = new THREE.Sprite(m);
+      sp.scale.setScalar(0.4);
+      sp.visible = false;
+      this.group.add(sp);
+      this._trailSprites.push(sp);
+    }
 
     this.group.visible = false;
   }
@@ -87,6 +111,7 @@ export class AgentView {
     this.setCell(r, c, size);
     this.pos.copy(this.target);
     this.group.position.copy(this.pos);
+    this._trail.length = 0;
     this.group.visible = true;
     this.visible = true;
   }
@@ -94,6 +119,7 @@ export class AgentView {
   hide() {
     this.group.visible = false;
     this.visible = false;
+    this._trail.length = 0;
   }
 
   update(dt) {
@@ -102,14 +128,40 @@ export class AgentView {
     this.pos.lerp(this.target, k);
     this.group.position.copy(this.pos);
 
-    const bob = sin(time.mul(2.2)).mul(0.06);
+    const bob = sin(time.mul(2.2)).mul(0.05);
     this.orb.position.y = ORB_Y + bob;
     this.halo.position.y = ORB_Y + bob;
-    const s = 1 + sin(time.mul(2.2)).mul(0.10);
+    this.glow.position.y = ORB_Y + 0.1 + bob;
+    const s = 1 + sin(time.mul(2.2)).mul(0.09);
     this.halo.scale.setScalar(s);
-    this.glow.scale.setScalar(3.8 * s);
+    this.glow.scale.setScalar(3.6 * s);
 
     this.ring.rotation.z += dt * 1.4;
     this.ring.scale.setScalar(0.95 + sin(time.mul(1.7)).mul(0.10));
+    this.ring2.rotation.z -= dt * 0.9;
+    this.ring2.scale.setScalar(1 + sin(time.mul(1.3) + 1.2).mul(0.16));
+
+    // ---- 彗尾采样 ----
+    const head = this._trail[0];
+    if (!head || Math.hypot(this.pos.x - head.x, this.pos.z - head.z) > 0.055) {
+      this._trail.unshift({ x: this.pos.x, z: this.pos.z, age: 0 });
+      if (this._trail.length > TRAIL_MAX) this._trail.length = TRAIL_MAX;
+    }
+    for (const p of this._trail) p.age += dt;
+    while (this._trail.length && this._trail[this._trail.length - 1].age > TRAIL_AGE) {
+      this._trail.pop();
+    }
+
+    for (let i = 0; i < TRAIL_MAX; i++) {
+      const sp = this._trailSprites[i];
+      const p = this._trail[i];
+      if (!p) { sp.visible = false; continue; }
+      const f = 1 - p.age / TRAIL_AGE;          // 1 新 → 0 旧
+      sp.visible = true;
+      sp.position.set(p.x, ORB_Y + 0.02 + (1 - f) * 0.06, p.z);
+      const sc = 0.16 + 1.15 * Math.pow(f, 1.25);
+      sp.scale.setScalar(sc);
+      sp.material.opacity = 0.62 * Math.pow(f, 1.9);
+    }
   }
 }

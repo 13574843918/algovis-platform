@@ -75,7 +75,7 @@ export class ParticleView {
         transparent: true, opacity: 0, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       });
-      rm.colorNode = float(1.7).mul(u);
+      rm.colorNode = float(0.85).mul(u);
       const mesh = new THREE.Mesh(this._ringGeo, rm);
       mesh.rotation.x = -Math.PI / 2;
       mesh.visible = false;
@@ -175,7 +175,6 @@ export class ParticleView {
         0.60, 2.00, 2.80, -1.6, 2.4,
       );
     }
-    this._ring(x, 0.08, z, 0.32, 1.45, 0.55, 0.55, 1.50);
   }
 
   /** 出栈（死路回溯）：琥珀色上浮消散 */
@@ -190,7 +189,6 @@ export class ParticleView {
         2.20, 1.05, 0.26, 0.9, 1.9,
       );
     }
-    this._ring(x, 0.08, z, 0.32, 1.55, 0.62, 1.45, 0.62);
   }
 
   /** 到达终点：金色爆散 + 冲击波 */
@@ -332,7 +330,7 @@ export class ParticleView {
         const a = Math.random() * 6.283;
         const r = Math.random() * 0.22;
         this._spawn(
-          p.x + Math.cos(a) * r, 1.72 + (Math.random() - 0.5) * 0.24, p.z + Math.sin(a) * r,
+          p.x + Math.cos(a) * r, 1.68 + (Math.random() - 0.5) * 0.26, p.z + Math.sin(a) * r,
           Math.cos(a) * 0.3, 0.25 + Math.random() * 0.5, Math.sin(a) * 0.3,
           0.55 + Math.random() * 0.6, 0.24 + Math.random() * 0.28,
           0.65, 1.95, 2.65, 0.5, 1.8,
