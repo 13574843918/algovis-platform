@@ -2,13 +2,12 @@
  * 入口：把算法（sim）、时间轴（core）、渲染（render）、界面（ui）接起来。
  *
  * 数据流：
- *   maze ─▶ solveMaze() ─▶ events ─▶ Timeline ─▶ rebuildState() ─▶ 三个视图 + HUD
+ *   maze ─▶ solveMaze() ─▶ events ─▶ Timeline ─▶ rebuildState() ─▶ 视图 + HUD
  */
 
 import * as THREE from 'three/webgpu';
 import { createStage } from './render/scene.js';
 import { MazeView } from './render/mazeView.js';
-import { StackView } from './render/stackView.js';
 import { AgentView } from './render/agentView.js';
 import { ParticleView } from './render/particleView.js';
 import { createMaze, PRESETS } from './sim/maze.js';
@@ -19,7 +18,10 @@ import { Hud } from './ui/hud.js';
 const app = document.getElementById('app');
 const canvas = document.getElementById('stage');
 
-let stage, mazeView, stackView, agentView, particleView, hud;
+/** 规模滑块的序号 → 预设键 */
+const SIZE_KEYS = ['easy', 'medium', 'hard'];
+
+let stage, mazeView, agentView, particleView, hud;
 
 const S = {
   maze: null,
@@ -27,6 +29,7 @@ const S = {
   stats: {},
   timeline: null,
   maxDepth: 1,
+  path: null,
   tags: { start: new THREE.Vector3(), end: new THREE.Vector3() },
 };
 
@@ -45,7 +48,6 @@ function loadMaze(presetKey = 'medium') {
   S.timeline.speed = parseFloat(hud.el.speed.value) || 1;
 
   mazeView.build(maze);
-  stackView.layout(maze.size, S.maxDepth);
   agentView.hide();
   particleView.build(maze);
 
@@ -53,14 +55,16 @@ function loadMaze(presetKey = 'medium') {
   S.tags.start.copy(lp.start);
   S.tags.end.copy(lp.end);
 
-  stage.frameMaze(maze.size);
+  stage.frameMaze(maze.size, mazeView.radius);
   hud.clearLog();
-  hud.setStats(stats);
+  hud.setSummary(maze);
+  hud.setStats({ pushes: 0, pops: 0, depth: 0, pathLen: 0 });
   applyState();
 
   // 自动开演
   S.timeline.playing = true;
   hud.setPlaying(true);
+  hud.setStatus('探索中…', '正在遍历新的节点');
 }
 
 /* ---------------- 状态 → 视图 ---------------- */
@@ -70,7 +74,6 @@ function applyState() {
   const st = rebuildState(S.events, tl.cursor);
 
   mazeView.setState({ stack: st.stack, dead: st.dead, path: st.path });
-  stackView.setStack(st.stack);
   S.path = st.path;
   particleView.setPath(st.path);
 
@@ -78,10 +81,39 @@ function applyState() {
   if (top) agentView.setCell(top[0], top[1], S.maze.size);
   else agentView.hide();
 
-  hud.setStack(st.stack);
-  hud.setStats({ ...S.stats, depth: st.stack.length });
+  hud.setStack(st.stack, { done: tl.done && !!st.path });
+  hud.setStats(liveStats(st));
   hud.setProgress(tl.cursor, S.events.length);
-  document.getElementById('tagStack').textContent = `栈深 ${st.stack.length}`;
+}
+
+/** 当前游标处的实时统计（入栈/出栈/访问数按已发生事件累计） */
+function liveStats(st) {
+  const n = S.timeline.cursor;
+  let pushes = 0, pops = 0;
+  for (let i = 0; i < n; i++) {
+    const t = S.events[i].type;
+    if (t === 'push') pushes++;
+    else if (t === 'pop') pops++;
+  }
+  return {
+    pushes, pops,
+    depth: st.stack.length,
+    pathLen: st.path ? st.path.length : 0,
+    steps: S.stats.steps || 0,
+  };
+}
+
+function updateStatus() {
+  const tl = S.timeline;
+  if (!tl) return;
+  if (tl.done) {
+    if (S.stats.pathLen) hud.setStatus('已找到路径', `路径长度 ${S.stats.pathLen} · 点「重置」可重放`);
+    else hud.setStatus('无解', '栈已清空，未找到通路');
+  } else if (tl.playing) {
+    hud.setStatus('探索中…', '正在遍历新的节点');
+  } else {
+    hud.setStatus('已暂停', '空格继续，或用「单步」逐步推进');
+  }
 }
 
 function logEvent(ev) {
@@ -92,7 +124,6 @@ function logEvent(ev) {
   if (ev.type === 'push') {
     hud.log('push', ev.note);
     particleView.burstPush(x, 1.0, z);
-    particleView.stackTopSparkle(stackView.originX, ev.depth * stackView.levelH, stackView.originZ);
   } else if (ev.type === 'pop') {
     hud.log('pop', ev.note);
     particleView.burstPop(x, 1.0, z);
@@ -107,16 +138,27 @@ function logEvent(ev) {
 
 /* ---------------- 控制 ---------------- */
 
+function play() {
+  const tl = S.timeline;
+  if (!tl) return;
+  if (tl.done) { tl.reset(); hud.clearLog(); applyState(); }
+  tl.playing = true;
+  hud.setPlaying(true);
+  updateStatus();
+}
+
+function pause() {
+  const tl = S.timeline;
+  if (!tl) return;
+  tl.playing = false;
+  hud.setPlaying(false);
+  updateStatus();
+}
+
 function togglePlay() {
   const tl = S.timeline;
   if (!tl) return;
-  if (tl.done) {
-    tl.reset();
-    hud.clearLog();
-    applyState();
-  }
-  tl.playing = !tl.playing;
-  hud.setPlaying(tl.playing);
+  if (tl.playing) pause(); else play();
 }
 
 function stepOnce() {
@@ -128,6 +170,7 @@ function stepOnce() {
   if (!ev) return;
   logEvent(ev);
   applyState();
+  updateStatus();
 }
 
 function resetRun() {
@@ -137,6 +180,7 @@ function resetRun() {
   hud.clearLog();
   hud.setPlaying(false);
   applyState();
+  updateStatus();
 }
 
 function seekRatio(ratio) {
@@ -147,6 +191,7 @@ function seekRatio(ratio) {
   hud.clearLog();
   tl.seek(Math.round(ratio * S.events.length));
   applyState();
+  updateStatus();
 }
 
 /* ---------------- 标签投影 ---------------- */
@@ -175,12 +220,11 @@ function frame() {
   if (evs.length) {
     for (const ev of evs) logEvent(ev);
     applyState();
-    if (S.timeline.done) hud.setPlaying(false);
+    if (S.timeline.done) { hud.setPlaying(false); updateStatus(); }
   }
 
   stage.controls.update();
   mazeView.update(dt);
-  stackView.update(dt);
   agentView.update(dt);
   particleView.update(dt, elapsed, {
     agent: agentView.visible ? agentView.pos : null,
@@ -189,7 +233,6 @@ function frame() {
 
   placeTag(document.getElementById('tagStart'), S.tags.start);
   placeTag(document.getElementById('tagEnd'), S.tags.end);
-  placeTag(document.getElementById('tagStack'), stackView.getTopWorld());
 
   stage.render();
 
@@ -206,15 +249,16 @@ async function boot() {
   stage = await createStage({ canvas, container: app });
 
   hud = new Hud({
-    onPlay: togglePlay,
+    onPlay: play,
+    onPause: pause,
     onStep: stepOnce,
     onReset: resetRun,
     onSeek: seekRatio,
     onSpeed: (v) => { if (S.timeline) S.timeline.speed = v; },
-    onSize: (key) => loadMaze(key),
-    onNewMaze: () => loadMaze(hud.el.size.value),
+    onSize: (idx) => loadMaze(SIZE_KEYS[idx] || 'medium'),
+    onNewMaze: () => loadMaze(SIZE_KEYS[parseInt(hud.el.size.value, 10)] || 'medium'),
     onQuality: (key) => stage.applyQuality(key),
-    onView: () => stage.frameMaze(S.maze.size),
+    onView: () => stage.frameMaze(S.maze.size, mazeView.radius),
     onOrbit: () => {
       stage.controls.autoRotate = !stage.controls.autoRotate;
       stage.controls.autoRotateSpeed = 0.9;
@@ -224,8 +268,14 @@ async function boot() {
 
   hud.setBackend(stage.backend);
 
+  // ?quality=low|medium|high 以指定画质启动
+  const qParam = new URLSearchParams(location.search).get('quality');
+  if (qParam && ['high', 'medium', 'low'].includes(qParam)) {
+    hud.el.quality.value = qParam;
+    stage.applyQuality(qParam);
+  }
+
   mazeView = new MazeView(stage.scene);
-  stackView = new StackView(stage.scene);
   agentView = new AgentView(stage.scene);
   particleView = new ParticleView(stage.scene);
 
@@ -235,7 +285,7 @@ async function boot() {
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     else if (e.code === 'ArrowRight') { e.preventDefault(); stepOnce(); }
     else if (e.key === 'r' || e.key === 'R') resetRun();
-    else if (e.key === 'n' || e.key === 'N') loadMaze(hud.el.size.value);
+    else if (e.key === 'n' || e.key === 'N') loadMaze(SIZE_KEYS[parseInt(hud.el.size.value, 10)] || 'medium');
   });
 
   loadMaze('medium');
@@ -244,7 +294,7 @@ async function boot() {
 
   // 调试入口：?debug=1 时把内部对象挂到 window，便于在控制台里检查状态
   if (new URLSearchParams(location.search).has('debug')) {
-    window.__dbg = { stage, mazeView, stackView, agentView, particleView, S, THREE, applyState };
+    window.__dbg = { stage, mazeView, agentView, particleView, S, THREE, applyState };
   }
 }
 
