@@ -10,7 +10,7 @@
  */
 
 import * as THREE from 'three/webgpu';
-import { abs, attribute, color, float, fract, max, min, positionWorld, sin, smoothstep, time, vec3 } from 'three/tsl';
+import { abs, attribute, color, float, fract, length, max, min, positionWorld, sin, smoothstep, time, vec3 } from 'three/tsl';
 
 /** 状态 → 线性空间颜色（可大于 1，超出部分由辉光接管） */
 const C = {
@@ -45,8 +45,17 @@ export class MazeView {
     const edge = smoothstep(0.30, 0.5, e);
     const g = float(0.44).add(edge.mul(0.90));
     const aState = attribute('aState', 'vec3');
+
+    // 自中心向外扩散的行进光波（地板与墙体共用同一相位，形成整体「能量场」）
+    const useWave = !new URLSearchParams(location.search).has('nowave');
+    let floorColor = vec3(g, g, g).mul(aState);
+    if (useWave) {
+      const wavePhase = length(positionWorld.xz).mul(1.05).sub(time.mul(1.9));
+      const floorWave = smoothstep(0.93, 1.0, sin(wavePhase));
+      floorColor = floorColor.add(vec3(0.08, 0.45, 0.78).mul(floorWave).mul(0.55));
+    }
     this.floorMat = new THREE.MeshBasicNodeMaterial();
-    this.floorMat.colorNode = vec3(g, g, g).mul(aState);
+    this.floorMat.colorNode = floorColor;
 
     // ---- 墙体材质：棱边发光（世界坐标反推格内坐标 + 高度）----
     this.wallMat = new THREE.MeshStandardNodeMaterial({
@@ -61,8 +70,14 @@ export class MazeView {
     const edgeDist = min(max(dx, dy), min(max(dx, dz), max(dy, dz)));
     const edgeLine = float(1).sub(smoothstep(float(0.0), float(0.05), edgeDist));
     const topGlow = smoothstep(1.02, 1.25, wPos.y);
-    this.wallMat.emissiveNode = color(0x38bdf8).mul(edgeLine).mul(0.85)
+    // 与地板同相位的行进光波，扫过墙体时整面墙泛青光
+    let wallEmissive = color(0x38bdf8).mul(edgeLine).mul(0.85)
       .add(color(0x8b5cf6).mul(topGlow).mul(0.16));
+    if (useWave) {
+      const wallWave = smoothstep(0.94, 1.0, sin(length(wPos.xz).mul(1.05).sub(time.mul(1.9))));
+      wallEmissive = wallEmissive.add(color(0x38bdf8).mul(wallWave).mul(0.42));
+    }
+    this.wallMat.emissiveNode = wallEmissive;
 
     // ---- 网格地面（TSL 程序化线条，落在格子边界上，远处由雾衰减）----
     this.groundMat = new THREE.MeshBasicNodeMaterial();

@@ -23,9 +23,13 @@ python -m http.server 8080
 
 ## 3D 版特性
 
+![粒子与光效预览](docs/img/maze3d-particles.png)
+
 - **栈塔**：迷宫左侧，每层栈元素一块发光板，入栈落入、出栈上浮消失；高度随最大栈深自适应。
 - **探路者**：悬浮在栈顶格上方的光球 + 垂光 + 地面扫描环。
 - **路径着色**：当前栈（青色）、死路（琥珀）、最终路径（亮青）、起终点（绿 / 粉）。
+- **粒子系统**：环境光尘、探路者拖尾、入栈 / 出栈爆散、到达终点的金色爆散与冲击波、沿最终路径流动的光点、起终点光柱微粒。
+- **光效**：自迷宫中心向外扩散的行进光波（同时扫过地板与墙体）、起终点光柱。
 - **时间轴**：播放 / 暂停 / 单步 / 拖动进度 / 0.25×–4× 调速。
 - **交互**：OrbitControls 旋转缩放、画质三档、环绕模式、复位视角。
 - **键盘**：`空格` 播放暂停、`→` 单步、`R` 重置、`N` 新迷宫。
@@ -43,6 +47,7 @@ src3d/
   render/mazeView.js   实例化地板与墙体、TSL 棱边发光、起终点光柱
   render/stackView.js  栈塔
   render/agentView.js  探路者
+  render/particleView.js 粒子层（实例化 Sprite + TSL，含冲击波环）
   ui/hud.js            栈列表 / 统计 / 日志 / 控件绑定
 vendor/three/          three r188 本地化（离线可用，无需构建）
 docs/                  3D 模拟器技术调研与实施规划（含踩坑记录）
@@ -54,6 +59,8 @@ proto3d/               技术验证原型
 - `maze3d.html?debug=1`：把内部对象挂到 `window.__dbg`
 - `maze3d.html?direct=1`：跳过 RenderPipeline，直接 `renderer.render`
 - `maze3d.html?nobloom=1`：关闭辉光合成
+- `maze3d.html?nowave=1`：关闭地板 / 墙体的行进光波
+- `maze3d.html?agentlight=1`：启用探路者点光（⚠️ WebGL2 回退后端下会整场景变黑，仅 WebGPU 环境可用）
 
 ## 部署
 

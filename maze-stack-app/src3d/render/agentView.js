@@ -54,6 +54,13 @@ export class AgentView {
     this.ring.position.y = 0.06;
     this.group.add(this.ring);
 
+    // 随行的青色点光：照到哪面墙，哪面墙就被点亮
+    // ⚠️ 注意：在 WebGL2 回退后端下，场景里的点光源超过 2 个会导致地板/墙体整体变黑
+    //（疑似后端光照分支的缺陷），所以这里不再新增光源，亮度由粒子和光晕承担。
+    this.light = new THREE.PointLight(0x38bdf8, 38, 7.5, 2);
+    this.light.position.y = ORB_Y * 0.85;
+    if (new URLSearchParams(location.search).has('agentlight')) this.group.add(this.light);
+
     this.group.visible = false;
   }
 
@@ -92,5 +99,8 @@ export class AgentView {
 
     this.ring.rotation.z += dt * 1.4;
     this.ring.scale.setScalar(0.95 + sin(time.mul(1.7)).mul(0.12));
+
+    // 点光轻微呼吸，避免死板
+    this.light.intensity = 34 + sin(time.mul(3.1)).mul(7);
   }
 }

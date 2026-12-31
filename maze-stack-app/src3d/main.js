@@ -10,6 +10,7 @@ import { createStage } from './render/scene.js';
 import { MazeView } from './render/mazeView.js';
 import { StackView } from './render/stackView.js';
 import { AgentView } from './render/agentView.js';
+import { ParticleView } from './render/particleView.js';
 import { createMaze, PRESETS } from './sim/maze.js';
 import { solveMaze, rebuildState, maxDepthOf } from './sim/solver.js';
 import { Timeline } from './core/timeline.js';
@@ -18,7 +19,7 @@ import { Hud } from './ui/hud.js';
 const app = document.getElementById('app');
 const canvas = document.getElementById('stage');
 
-let stage, mazeView, stackView, agentView, hud;
+let stage, mazeView, stackView, agentView, particleView, hud;
 
 const S = {
   maze: null,
@@ -46,6 +47,7 @@ function loadMaze(presetKey = 'medium') {
   mazeView.build(maze);
   stackView.layout(maze.size, S.maxDepth);
   agentView.hide();
+  particleView.build(maze);
 
   const lp = mazeView.labelPositions();
   S.tags.start.copy(lp.start);
@@ -69,6 +71,8 @@ function applyState() {
 
   mazeView.setState({ stack: st.stack, dead: st.dead, path: st.path });
   stackView.setStack(st.stack);
+  S.path = st.path;
+  particleView.setPath(st.path);
 
   const top = st.stack[st.stack.length - 1];
   if (top) agentView.setCell(top[0], top[1], S.maze.size);
@@ -81,10 +85,24 @@ function applyState() {
 }
 
 function logEvent(ev) {
-  if (ev.type === 'push') hud.log('push', ev.note);
-  else if (ev.type === 'pop') hud.log('pop', ev.note);
-  else if (ev.type === 'found') hud.log('found', ev.note);
-  else hud.log('end', ev.note);
+  const half = (S.maze.size - 1) / 2;
+  const x = ev.cell ? ev.cell[1] - half : 0;
+  const z = ev.cell ? ev.cell[0] - half : 0;
+
+  if (ev.type === 'push') {
+    hud.log('push', ev.note);
+    particleView.burstPush(x, 1.0, z);
+    particleView.stackTopSparkle(stackView.originX, ev.depth * stackView.levelH, stackView.originZ);
+  } else if (ev.type === 'pop') {
+    hud.log('pop', ev.note);
+    particleView.burstPop(x, 1.0, z);
+  } else if (ev.type === 'found') {
+    hud.log('found', ev.note);
+    particleView.burstFound(x, 1.3, z);
+  } else {
+    hud.log('end', ev.note);
+    particleView.burstNoSolution(0, 1.2, 0);
+  }
 }
 
 /* ---------------- 控制 ---------------- */
@@ -146,11 +164,12 @@ function placeTag(el, vec) {
 /* ---------------- 主循环 ---------------- */
 
 const clock = new THREE.Clock();
-let fpsAcc = 0, fpsN = 0;
+let fpsAcc = 0, fpsN = 0, elapsed = 0;
 
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
 
   const evs = S.timeline.update(dt * 1000);
   if (evs.length) {
@@ -163,6 +182,10 @@ function frame() {
   mazeView.update(dt);
   stackView.update(dt);
   agentView.update(dt);
+  particleView.update(dt, elapsed, {
+    agent: agentView.visible ? agentView.pos : null,
+    flowing: !!S.path,
+  });
 
   placeTag(document.getElementById('tagStart'), S.tags.start);
   placeTag(document.getElementById('tagEnd'), S.tags.end);
@@ -204,6 +227,7 @@ async function boot() {
   mazeView = new MazeView(stage.scene);
   stackView = new StackView(stage.scene);
   agentView = new AgentView(stage.scene);
+  particleView = new ParticleView(stage.scene);
 
   window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
@@ -220,7 +244,7 @@ async function boot() {
 
   // 调试入口：?debug=1 时把内部对象挂到 window，便于在控制台里检查状态
   if (new URLSearchParams(location.search).has('debug')) {
-    window.__dbg = { stage, mazeView, stackView, agentView, S, THREE, applyState };
+    window.__dbg = { stage, mazeView, stackView, agentView, particleView, S, THREE, applyState };
   }
 }
 
