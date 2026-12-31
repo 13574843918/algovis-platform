@@ -324,16 +324,34 @@ export class ParticleView {
     if (ctx.agent) {
       const p = ctx.agent;
       this._emitAcc += dt;
-      const rate = 0.010;
+      const rate = 0.005;
       while (this._emitAcc >= rate) {
         this._emitAcc -= rate;
         const a = Math.random() * 6.283;
-        const r = Math.random() * 0.22;
+        const r = Math.random() * 0.26;
+        const hot = Math.random() < 0.28;                 // 少量白热核心，其余青蓝
         this._spawn(
-          p.x + Math.cos(a) * r, 1.68 + (Math.random() - 0.5) * 0.26, p.z + Math.sin(a) * r,
-          Math.cos(a) * 0.3, 0.25 + Math.random() * 0.5, Math.sin(a) * 0.3,
-          0.55 + Math.random() * 0.6, 0.24 + Math.random() * 0.28,
-          0.65, 1.95, 2.65, 0.5, 1.8,
+          p.x + Math.cos(a) * r, 1.68 + (Math.random() - 0.5) * 0.30, p.z + Math.sin(a) * r,
+          Math.cos(a) * 0.45, 0.35 + Math.random() * 0.75, Math.sin(a) * 0.45,
+          0.65 + Math.random() * 0.75, 0.30 + Math.random() * 0.34,
+          hot ? 1.60 : 0.65, hot ? 2.60 : 2.05, hot ? 3.30 : 2.85, 0.5, 1.7,
+        );
+      }
+
+      // 环绕火花：绕光球螺旋上升的碎屑。用真实 3D 粒子（不是正对相机的贴片），
+      // 所以旋转视角时不会出现"光圈偏移"的问题。
+      this._orbA = (this._orbA || 0) + dt * 4.2;
+      this._orbAcc = (this._orbAcc || 0) + dt;
+      while (this._orbAcc >= 0.026) {
+        this._orbAcc -= 0.026;
+        const a = this._orbA + Math.random() * 0.8;
+        const r = 0.30 + Math.random() * 0.22;
+        const sp = 1.5 + Math.random() * 0.9;
+        this._spawn(
+          p.x + Math.cos(a) * r, 1.70 + (Math.random() - 0.5) * 0.5, p.z + Math.sin(a) * r,
+          -Math.sin(a) * sp, 0.35 + Math.random() * 0.85, Math.cos(a) * sp,
+          0.42 + Math.random() * 0.44, 0.18 + Math.random() * 0.22,
+          0.75, 2.15, 3.00, 0.15, 2.6,
         );
       }
     }

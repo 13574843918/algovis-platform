@@ -4,7 +4,7 @@
  */
 
 import * as THREE from 'three/webgpu';
-import { abs, dot, float, normalize, normalView, positionView, pow, sin, time, vec3 } from 'three/tsl';
+import { abs, dot, normalize, normalView, positionView, pow, vec3 } from 'three/tsl';
 import { makeGlowTexture } from './glow.js';
 
 // 悬浮高度：略高于墙顶（WALL_H 1.02 + 顶盖 0.24），被前方的墙挡住一点才有纵深
@@ -25,14 +25,15 @@ export class AgentView {
 
     // 核心球（高亮 → 触发辉光）
     const orbMat = new THREE.MeshBasicNodeMaterial();
-    orbMat.colorNode = vec3(1.05, 1.85, 2.55);
-    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.30, 24, 16), orbMat);
+    const ondv = abs(dot(normalize(normalView), normalize(positionView.negate())));
+    orbMat.colorNode = vec3(0.75, 1.25, 1.85).mul(ondv.mul(0.85).add(0.30));
+    this.orb = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 16), orbMat);
     this.orb.position.y = ORB_Y;
     this.group.add(this.orb);
 
     // 外晕（体积感：中心亮、边缘虚）
     const haloMat = new THREE.MeshBasicNodeMaterial({
-      transparent: true, opacity: 0.34, depthWrite: false,
+      transparent: true, opacity: 0.16, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
     const ndv = abs(dot(normalize(normalView), normalize(positionView.negate())));
@@ -74,11 +75,11 @@ export class AgentView {
 
     // 柔光精灵：让光球在深色地面上"发光"
     const glowMat = new THREE.SpriteMaterial({
-      map: glowTex, color: 0xb6ecff, transparent: true, opacity: 1.0,
-      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
+      map: glowTex, color: 0xb6ecff, transparent: true, opacity: 0.20,
+      blending: THREE.AdditiveBlending, depthWrite: false,
     });
     this.glow = new THREE.Sprite(glowMat);
-    this.glow.scale.set(3.6, 3.6, 1);
+    this.glow.scale.set(2.3, 2.3, 1);
     this.glow.position.y = ORB_Y + 0.1;
     this.group.add(this.glow);
 
@@ -128,18 +129,22 @@ export class AgentView {
     this.pos.lerp(this.target, k);
     this.group.position.copy(this.pos);
 
-    const bob = sin(time.mul(2.2)).mul(0.05);
+    // 注意：这里的 time / sin 是 three/tsl 的节点，只能在 shader 里用；
+    // 在 JS 里参与算术会得到 NaN（position 变 NaN → 整颗球不渲染）。所以用 JS 侧累加时间。
+    this._t = (this._t || 0) + dt;
+    const t = this._t;
+    const bob = Math.sin(t * 2.2) * 0.05;
     this.orb.position.y = ORB_Y + bob;
     this.halo.position.y = ORB_Y + bob;
     this.glow.position.y = ORB_Y + 0.1 + bob;
-    const s = 1 + sin(time.mul(2.2)).mul(0.09);
+    const s = 1 + Math.sin(t * 2.2) * 0.09;
     this.halo.scale.setScalar(s);
-    this.glow.scale.setScalar(3.6 * s);
+    this.glow.scale.setScalar(2.3 * s);
 
     this.ring.rotation.z += dt * 1.4;
-    this.ring.scale.setScalar(0.95 + sin(time.mul(1.7)).mul(0.10));
+    this.ring.scale.setScalar(0.95 + Math.sin(t * 1.7) * 0.10);
     this.ring2.rotation.z -= dt * 0.9;
-    this.ring2.scale.setScalar(1 + sin(time.mul(1.3) + 1.2).mul(0.16));
+    this.ring2.scale.setScalar(1 + Math.sin(t * 1.3 + 1.2) * 0.16);
 
     // ---- 彗尾采样 ----
     const head = this._trail[0];
@@ -159,9 +164,9 @@ export class AgentView {
       const f = 1 - p.age / TRAIL_AGE;          // 1 新 → 0 旧
       sp.visible = true;
       sp.position.set(p.x, ORB_Y + 0.02 + (1 - f) * 0.06, p.z);
-      const sc = 0.16 + 1.15 * Math.pow(f, 1.25);
+      const sc = 0.20 + 1.35 * Math.pow(f, 1.20);
       sp.scale.setScalar(sc);
-      sp.material.opacity = 0.62 * Math.pow(f, 1.9);
+      sp.material.opacity = 0.86 * Math.pow(f, 1.75);
     }
   }
 }

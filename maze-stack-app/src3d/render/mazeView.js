@@ -15,8 +15,9 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, atan, attribute, float, fract, length, max, min, mix, mx_noise_float,
-  normalWorld, positionWorld, sin, smoothstep, time, uniform, uv, vec3,
+  abs, atan, attribute, dot, float, fract, length, max, min, mix, mx_noise_float,
+  normalView, normalWorld, normalize, positionView, positionWorld, pow, sin, smoothstep,
+  time, uniform, uv, vec3,
 } from 'three/tsl';
 import { makeGlowTexture } from './glow.js';
 
@@ -28,7 +29,7 @@ const CAP_Y = WALL_H + CAP_H * 0.5;
 
 /** 地面状态色（线性空间） */
 const C = {
-  idle:      [0.175, 0.265, 0.420],
+  idle:      [0.155, 0.235, 0.375],
   wallFloor: [0.072, 0.105, 0.165],
   dead:      [0.250, 0.108, 0.024],
   stack:     [0.016, 0.078, 0.170],
@@ -77,12 +78,18 @@ export class MazeView {
       .add(smoothstep(0.13, 0.0, dN).mul(aWall.z))
       .add(smoothstep(0.13, 0.0, dS).mul(aWall.w)).pow(1.15);
     const grain = mx_noise_float(positionWorld.mul(2.6)).mul(0.05).add(0.95);
+    // 流光：一条斜向亮带缓慢扫过整座迷宫（墙身 / 顶盖 / 地面共用同一条带）
+    const sweepPhase = positionWorld.x.mul(0.30).add(positionWorld.z.mul(0.22)).sub(time.mul(0.42));
+    const sweep = smoothstep(0.085, 0.0, abs(fract(sweepPhase).sub(0.5)));
+    // 扫光带沿程变色的「流光溢彩」：青 → 紫
+    const sweepCol = mix(vec3(0.30, 0.86, 1.46), vec3(0.74, 0.38, 1.46), fract(sweepPhase.mul(0.5)));
 
     this.floorMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.12 });
     this.floorMat.colorNode = aState.mul(grain).mul(seam.mul(0.55).add(0.45));
     this.floorMat.emissiveNode = aState.mul(hexLine.mul(0.40).add(0.16))
       .add(vec3(0.14, 0.34, 0.58).mul(hexLine.mul(0.30)))
-      .add(vec3(0.11, 0.44, 0.86).mul(spill).mul(0.72));
+      .add(vec3(0.11, 0.44, 0.86).mul(spill).mul(0.72))
+      .add(sweepCol.mul(sweep).mul(0.12));
 
     /* ---------------- 墙体主体 ---------------- */
     // 逐实例中心 / 尺寸：local = (world - center) / size ∈ [-0.5, 0.5]
@@ -113,19 +120,33 @@ export class MazeView {
     const longC = mix(lx, lz, isX);
     const seamV = smoothstep(0.022, 0.0, abs(fract(longC.mul(2.0).add(0.5)).sub(0.5)));
 
-    this.wallMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.40, metalness: 0.30 });
-    this.wallMat.colorNode = mix(vec3(0.340, 0.365, 0.410), vec3(0.585, 0.610, 0.655), yH)
+    // 菲涅尔：掠射角越亮 —— 玻璃 / 能量膜质感
+    const fres = pow(
+      float(1).sub(abs(dot(normalize(normalView), normalize(positionView.negate())))),
+      3.0,
+    );
+
+    this.wallMat = new THREE.MeshStandardNodeMaterial({
+      roughness: 0.30, metalness: 0.22, transparent: true,
+    });
+    // 玻璃感：正对视线处近乎不透明（保住"金属板"的实体感），掠射角处变通透
+    this.wallMat.opacityNode = mix(float(0.97), float(0.40), fres.pow(1.1));
+    this.wallMat.colorNode = mix(vec3(0.300, 0.340, 0.420), vec3(0.550, 0.600, 0.680), yH)
       .mul(wn).mul(seamV.mul(-0.30).add(1.0));
-    this.wallMat.emissiveNode = CYAN_HOT.mul(topGlow.mul(side).mul(2.35))
+    this.wallMat.emissiveNode = CYAN_HOT.mul(topGlow.mul(side).mul(1.75))
       .add(CYAN.mul(botGlow.mul(side).mul(1.05)))
       .add(CYAN.mul(edge.mul(side).mul(0.13)))
-      .add(CYAN.mul(side.mul(0.03)));
+      .add(CYAN.mul(side.mul(0.03)))
+      .add(sweepCol.mul(sweep.mul(side).mul(0.26)))
+      .add(vec3(0.20, 0.66, 1.20).mul(fres.mul(0.20)));
 
     /* ---------------- 墙体顶盖 ---------------- */
     const cn = mx_noise_float(positionWorld.mul(4.2)).mul(0.05).add(0.95);
+    const capTop = smoothstep(0.60, 0.95, normalWorld.y);
     this.capMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.34, metalness: 0.10 });
     this.capMat.colorNode = vec3(0.760, 0.775, 0.800).mul(cn);
-    this.capMat.emissiveNode = vec3(0.12, 0.22, 0.40).mul(0.14);
+    this.capMat.emissiveNode = vec3(0.12, 0.22, 0.40).mul(0.14)
+      .add(sweepCol.mul(sweep.mul(capTop).mul(0.42)));
 
     /* ---------------- 平台顶面 ---------------- */
     const rr = length(positionWorld.xz);
@@ -139,20 +160,24 @@ export class MazeView {
     const seg = smoothstep(0.965, 1.0, sin(ang.mul(16.0)).mul(0.5).add(0.5))
       .mul(smoothstep(0.925, 0.955, rr.div(uR)));
 
+    // 雷达扫描：平台外圈一条旋转的扇形亮带（锚定在地面上，旋转视角不会跑）
+    const a01 = ang.mul(0.15915494);                    // 角度 / 2π，范围 -0.5..0.5
+    const radar = smoothstep(0.085, 0.0, fract(time.mul(0.09).sub(a01)))
+      .mul(smoothstep(1.0, 0.74, rr.div(uR)));
+
     this.baseMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.52, metalness: 0.66 });
     this.baseMat.colorNode = vec3(0.007, 0.013, 0.028).add(mx_noise_float(positionWorld.mul(1.5)).mul(0.006));
     this.baseMat.emissiveNode = vec3(0.14, 0.55, 0.88).mul(
       topFace.mul(ringLine.mul(0.13).add(tick.mul(0.07)).add(seg.mul(0.16))).add(0.008),
-    );
+    ).add(vec3(0.10, 0.62, 1.05).mul(radar.mul(topFace).mul(0.55)));
 
     /* ---------------- 起终点标记 ---------------- */
     this._glowTex = makeGlowTexture();
     this.startDisc = this._makeStartDisc();
     this.endDisc = this._makeEndDisc();
-    this.startHalo = this._makeGlow(0x3dffa8, 3.2, 3.2);
-    this.endHalo = this._makeGlow(0xffc24a, 3.2, 3.2);
-    this.startCol = this._makeGlow(0x35e89a, 1.20, 2.6);
-    this.endCol = this._makeGlow(0xffb84a, 0.001, 0.001);
+    // 起终点地面光晕：贴地圆片（不再是朝向相机的精灵），旋转视角不会从法阵上滑开
+    this.startAura = this._makeAura(0x3dffa8, 2.4);
+    this.endAura = this._makeAura(0xffc24a, 3.0);
 
     /* ---------------- 路径带 ---------------- */
     this._ribbons = {};
@@ -202,15 +227,21 @@ export class MazeView {
     return m;
   }
 
-  _makeGlow(color, sx, sy) {
-    const mat = new THREE.SpriteMaterial({
-      map: this._glowTex, color, transparent: true, opacity: 0.85,
-      blending: THREE.AdditiveBlending, depthWrite: false,
+  /**
+   * 地面光晕：贴地圆片 + 径向渐变贴图。
+   * 与 _makeGlow（Sprite，永远正对相机）不同，它固定躺在 y≈0 的地面上，
+   * 所以旋转视角时始终和起终点法阵同心，不会出现"光圈偏移"的视差。
+   */
+  _makeAura(color, radius) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: this._glowTex, color, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     });
-    const sp = new THREE.Sprite(mat);
-    sp.scale.set(sx, sy, 1);
-    this.group.add(sp);
-    return sp;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.026;
+    this.group.add(m);
+    return m;
   }
 
   /* ---------------- 路径带 ---------------- */
@@ -443,10 +474,8 @@ export class MazeView {
     const ex = maze.end[1] - half, ez = maze.end[0] - half;
     this.startDisc.position.set(sx, 0.045, sz);
     this.endDisc.position.set(ex, 0.055, ez);
-    this.startHalo.position.set(sx, 0.18, sz);
-    this.endHalo.position.set(ex, 0.20, ez);
-    this.startCol.position.set(sx, 1.25, sz);
-    this.endCol.position.set(ex, -50, ez);
+    this.startAura.position.set(sx, 0.026, sz);
+    this.endAura.position.set(ex, 0.026, ez);
 
     /* ---- 路径带（先清空） ---- */
     for (const k of Object.keys(this._ribbons)) {
@@ -506,11 +535,9 @@ export class MazeView {
   update(dt) {
     this._t += dt;
     const p = Math.sin(this._t * 2.1) * 0.5 + 0.5;
-    if (this.startHalo) {
-      this.startHalo.material.opacity = 0.50 + p * 0.26;
-      this.endHalo.material.opacity = 0.42 + (1 - p) * 0.24;
-      const s = 1 + p * 0.06;
-      this.startCol.scale.set(1.20 * s, 2.6, 1);
+    if (this.startAura) {
+      this.startAura.material.opacity = 0.62 + p * 0.24;
+      this.endAura.material.opacity = 0.52 + (1 - p) * 0.22;
     }
     if (!this.floor || !this._hasState) return;
     const k = 1 - Math.exp(-dt * 11);
@@ -543,6 +570,8 @@ export class MazeView {
     kill(this._cone); this._cone = null;
     kill(this._rim); this._rim = null;
     kill(this._rim2); this._rim2 = null;
+    kill(this.startAura); kill(this.endAura);
+    kill(this.startDisc); kill(this.endDisc);
     this.colorAttr = null;
   }
 }
